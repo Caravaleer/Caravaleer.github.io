@@ -288,6 +288,21 @@
     return false;
   }
 
+  /**
+   * True when a pointer/mouse/touch event started on the sketch's own canvas
+   * (not on a panel, help popover, or top bar laid over it). p5's
+   * mousePressed/touchStarted fire for clicks anywhere on the window, so
+   * sketches must check this before treating a click as a canvas action.
+   */
+  function isCanvasEvent(e, p) {
+    if (!e) return true; // p5 versions that don't pass the event: fall back to bounds checks
+    // Target-based only: isOverUI() also looks at keyboard focus, which would
+    // swallow the first canvas click after using a slider.
+    var canvasEl = p && p.canvas;
+    var target = e.target || (e.touches && e.touches[0] && e.touches[0].target);
+    return !canvasEl || target === canvasEl;
+  }
+
   if (typeof document !== 'undefined') {
     function setupTopbarIsolation() {
       var topbar = document.querySelector('.lab-topbar');
@@ -710,6 +725,7 @@
     syncTheme:          syncTheme,
     isolateUI:          isolateUI,
     isOverUI:           isOverUI,
+    isCanvasEvent:      isCanvasEvent,
   };
 
   global.LabUtils = LabUtils;

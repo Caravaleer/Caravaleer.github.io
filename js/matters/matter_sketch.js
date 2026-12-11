@@ -101,15 +101,18 @@
   };
 
   /* ── Spawn on click ─────────────────────────────────────────── */
-  p.mousePressed = function () {
-   // Ignore clicks on UI overlays
+  p.mousePressed = function (event) {
+   // p5 listens on the whole window, and the control panel floats over the
+   // canvas. Only spawn when the press is on the canvas itself; for panel
+   // clicks return nothing, so the slider/dropdown still gets the event.
+   if (!LabUtils.isCanvasEvent(event, p)) return;
    if (p.mouseX < 0 || p.mouseX > p.width || p.mouseY < 0 || p.mouseY > p.height) return;
    spawnBody(p.mouseX, p.mouseY);
-   return false; // prevent default
+   return false; // prevent text selection / scrolling while spawning
   };
 
-  p.touchStarted = function () {
-   if (p.touches.length === 0) return;
+  p.touchStarted = function (event) {
+   if (p.touches.length === 0 || !LabUtils.isCanvasEvent(event, p)) return;
    const t = p.touches[0];
    spawnBody(t.x, t.y);
    return false;

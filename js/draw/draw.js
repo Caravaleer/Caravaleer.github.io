@@ -3,10 +3,13 @@
  *
  * Algorithm:
  *  1. User draws on the canvas with the mouse/touch.
- *  2. When the mouse is released, the drawn path (simplified via RDP)
- *   is passed to ml5's SketchRNN model.
- *  3. The model generates strokes that continue the drawing in the
- *   style of the trained category (cat, face, yoga, etc.).
+ *  2. When the pen lifts, the whole drawing so far (user and earlier AI
+ *     strokes, in the order they were drawn, simplified with RDP) is fed
+ *     to SketchRNN as a seed, so the model's state reflects the sketch.
+ *  3. The model then continues *that* sketch from the last pen position,
+ *     adding a few strokes in the style of its training category (e.g. a
+ *     cat face gets whiskers or ears), capped so it complements the
+ *     drawing instead of redrawing it.
  *
  * Controls (LabUtils panel):
  *  - Brush size (1–8px, default 3)
@@ -72,6 +75,8 @@
   let aiStrokes  = [];    // array of AI-generated stroke arrays
   let currentAiStroke = [];  // points in progress from AI
   let isGenerating = false;  // AI currently generating
+  let timeline   = [];    // every finished stroke, user and AI, in drawing order
+  let generationId = 0;    // bumps on stop/clear so stale model callbacks are ignored
 
   let reducedMotion = false;
 
@@ -131,8 +136,11 @@
   };
 
   /* ── Mouse drawing ──────────────────────────────────────────── */
-  p.mousePressed = function () {
-   if (isOutsideCanvas()) return;
+  p.mousePressed = function (event) {
+   // p5 listens on the whole window. Ignore presses on the control panel,
+   // help, or top bar, and don't return false for them: that would cancel
+   // the click and make sliders and dropdowns unusable.
+   if (!LabUtils.isCanvasEvent(event, p) || isOutsideCanvas()) return;
    if (isGenerating) stopGeneration();
    isDrawing = true;
    currentStroke = [{ x: p.mouseX, y: p.mouseY }];
@@ -159,16 +167,16 @@
    if (!isDrawing) return;
    isDrawing = false;
    if (currentStroke.length > 1) {
-    userStrokes.push(currentStroke.slice());
-    if (aiEnabled && modelReady) triggerAI(currentStroke);
+    addUserStroke(currentStroke.slice());
+    if (aiEnabled && modelReady) triggerAI();
    }
    currentStroke = [];
    return false;
   };
 
   /* ── Touch drawing ──────────────────────────────────────────── */
-  p.touchStarted = function () {
-   if (p.touches.length === 0) return;
+  p.touchStarted = function (event) {
+   if (p.touches.length === 0 || !LabUtils.isCanvasEvent(event, p)) return;
    if (isGenerating) stopGeneration();
    isDrawing = true;
    const t = p.touches[0];
@@ -196,8 +204,8 @@
    if (!isDrawing) return;
    isDrawing = false;
    if (currentStroke.length > 1) {
-    userStrokes.push(currentStroke.slice());
-    if (aiEnabled && modelReady) triggerAI(currentStroke);
+    addUserStroke(currentStroke.slice());
+    if (aiEnabled && modelReady) triggerAI();
    }
    currentStroke = [];
    return false;
@@ -217,99 +225,165 @@
   }
 
   /* ── AI generation ──────────────────────────────────────────── */
-  function triggerAI(stroke) {
+  const RDP_EPSILON    = 2.0;  // px; SketchRNN's training data uses ~2.0
+  const MAX_AI_STEPS   = 140;  // cap per turn so the AI adds to the sketch
+  const MAX_AI_STROKES = 4;   // ...rather than drawing a whole new one
+
+  function addUserStroke(points) {
+   const stroke = { owner: 'user', points };
+   userStrokes.push(points);
+   timeline.push(stroke);
+  }
+
+  function addAiStroke(points) {
+   if (points.length < 2) return;
+   aiStrokes.push(points);
+   timeline.push({ owner: 'ai', points });
+  }
+
+  /**
+   * Convert the drawing into SketchRNN's stroke format. Each step is the
+   * offset from the previous point plus the pen state *after* that point:
+   * 'down' while a stroke continues, 'up' on its last point.
+   */
+  function drawingToSeed() {
+   const steps = [];
+   let prev = null;
+   for (const stroke of timeline) {
+    const pts = rdpSimplify(stroke.points, RDP_EPSILON);
+    pts.forEach((pt, i) => {
+     if (prev) {
+      steps.push({
+       dx: pt.x - prev.x,
+       dy: pt.y - prev.y,
+       pen: i === pts.length - 1 ? 'up' : 'down',
+      });
+     }
+     prev = pt;
+    });
+   }
+   return { steps, lastPoint: prev };
+  }
+
+  function triggerAI() {
    if (!modelReady || !aiEnabled || isGenerating) return;
 
-   // Simplify the user stroke with RDP if available
-   let path = stroke;
-   if (typeof rdpSimplify === 'function' && path.length > 4) {
-    path = rdpSimplify(path, 2.0);
-   }
+   const { steps, lastPoint } = drawingToSeed();
+   if (!lastPoint || steps.length < 2) return;
 
-   if (path.length < 2) return;
+   // The last step becomes the model's current pen input; the rest prime its
+   // memory. This is how the SketchRNN demos continue a user's drawing.
+   const seed = steps.slice(0, -1);
+   const last = steps[steps.length - 1];
 
-   // Convert path to stroke-5 format for SketchRNN seed
-   // ml5 SketchRNN expects an array of {x, y, pen} objects or stroke5 arrays
-   // We'll use the last point of user's stroke as the AI seed position
-   const seedPoint = path[path.length - 1];
-   currentAiStroke = [seedPoint];
-   isGenerating = true;
-
-   // Reset model and seed with the user stroke
    try {
-    // ml5 0.12 API: sketchRNN.reset() then generate
-    if (typeof sketchRNN.reset === 'function') sketchRNN.reset();
-
-    // Seed with the drawn path converted to stroke deltas
-    if (typeof sketchRNN.generate === 'function') {
-     generateNextStroke(seedPoint);
+    sketchRNN.reset();
+    if (Array.isArray(sketchRNN.penState)) {
+     sketchRNN.penState = [last.dx, last.dy, 0, 1, 0]; // pen lifted after the last point
     }
    } catch (e) {
-    console.warn('[draw.js] AI generation error:', e);
-    isGenerating = false;
+    console.warn('[draw.js] SketchRNN reset failed:', e);
+    return;
+   }
+
+   isGenerating = true;
+   const myGeneration = ++generationId;
+   const state = {
+    cursor: { x: lastPoint.x, y: lastPoint.y },
+    penDown: false,   // the user's stroke just ended, so the pen starts lifted
+    steps: 0,
+    strokes: 0,
+   };
+   currentAiStroke = [];
+   generateStep(myGeneration, state, seed);
+  }
+
+  function generateStep(myGeneration, state, seed) {
+   if (myGeneration !== generationId || !isGenerating) return;
+
+   const onResult = function (err, result) {
+    if (myGeneration !== generationId) return; // user drew or cleared meanwhile
+    if (err || !result) {
+     console.warn('[draw.js] SketchRNN generate error:', err);
+     finishGeneration();
+     return;
+    }
+
+    const next = { x: state.cursor.x + (result.dx || 0), y: state.cursor.y + (result.dy || 0) };
+
+    // The previous step's pen state decides whether this movement is drawn.
+    if (state.penDown) {
+     if (currentAiStroke.length === 0) currentAiStroke.push(state.cursor);
+     drawAiSegment(state.cursor, next);
+     currentAiStroke.push(next);
+    }
+    state.cursor = next;
+    state.steps++;
+
+    if (result.pen === 'up' || result.pen === 'end') {
+     if (currentAiStroke.length > 1) state.strokes++;
+     addAiStroke(currentAiStroke);
+     currentAiStroke = [];
+    }
+    state.penDown = result.pen === 'down';
+
+    const done = result.pen === 'end'
+     || state.steps >= MAX_AI_STEPS
+     || state.strokes >= MAX_AI_STROKES;
+    if (done) {
+     finishGeneration();
+     return;
+    }
+    generateStep(myGeneration, state, null);
+   };
+
+   try {
+    if (seed && seed.length) {
+     sketchRNN.generate({ temperature }, seed, onResult);
+    } else {
+     sketchRNN.generate({ temperature }, onResult);
+    }
+   } catch (e) {
+    console.warn('[draw.js] sketchRNN.generate threw:', e);
+    finishGeneration();
    }
   }
 
-  function generateNextStroke(lastPt) {
-   if (!isGenerating || !modelReady) return;
-
-   try {
-    sketchRNN.generate({ temperature }, function (err, result) {
-     if (err || !result) {
-      console.warn('[draw.js] Generate error:', err);
-      isGenerating = false;
-      return;
-     }
-
-     // result: { dx, dy, pen } where pen is 'down'|'up'|'end'
-     const nx = lastPt.x + (result.dx || 0);
-     const ny = lastPt.y + (result.dy || 0);
-     const pen = result.pen;
-
-     if (pen === 'end') {
-      // Model finished this stroke sequence
-      if (currentAiStroke.length > 1) {
-       aiStrokes.push(currentAiStroke.slice());
-      }
-      currentAiStroke = [];
-      isGenerating = false;
-      return;
-     }
-
-     if (pen === 'down') {
-      // Draw segment
-      const prev = currentAiStroke[currentAiStroke.length - 1] || lastPt;
-      drawAiSegment(prev, { x: nx, y: ny });
-      currentAiStroke.push({ x: nx, y: ny });
-     } else {
-      // pen === 'up': lift pen (new segment starts)
-      if (currentAiStroke.length > 1) {
-       aiStrokes.push(currentAiStroke.slice());
-      }
-      currentAiStroke = [{ x: nx, y: ny }];
-     }
-
-     // Continue generation (up to ~100 steps per trigger)
-     if (currentAiStroke.length < 200 && aiStrokes.reduce((s, arr) => s + arr.length, 0) < 500) {
-      generateNextStroke({ x: nx, y: ny });
-     } else {
-      if (currentAiStroke.length > 1) aiStrokes.push(currentAiStroke.slice());
-      currentAiStroke = [];
-      isGenerating = false;
-     }
-    });
-   } catch (e) {
-    console.warn('[draw.js] sketchRNN.generate threw:', e);
-    isGenerating = false;
-   }
+  function finishGeneration() {
+   addAiStroke(currentAiStroke);
+   currentAiStroke = [];
+   isGenerating = false;
   }
 
   function stopGeneration() {
-   isGenerating = false;
-   if (currentAiStroke.length > 1) {
-    aiStrokes.push(currentAiStroke.slice());
-    currentAiStroke = [];
+   generationId++;
+   finishGeneration();
+  }
+
+  /** Ramer–Douglas–Peucker simplification on plain {x, y} points. */
+  function rdpSimplify(points, epsilon) {
+   if (points.length < 3) return points.slice();
+   const first = points[0];
+   const last = points[points.length - 1];
+   let maxDist = -1;
+   let index = 0;
+   for (let i = 1; i < points.length - 1; i++) {
+    const d = distanceToSegment(points[i], first, last);
+    if (d > maxDist) { maxDist = d; index = i; }
    }
+   if (maxDist <= epsilon) return [first, last];
+   const left = rdpSimplify(points.slice(0, index + 1), epsilon);
+   const right = rdpSimplify(points.slice(index), epsilon);
+   return left.slice(0, -1).concat(right);
+  }
+
+  function distanceToSegment(pt, a, b) {
+   const vx = b.x - a.x;
+   const vy = b.y - a.y;
+   const lenSq = vx * vx + vy * vy;
+   if (lenSq === 0) return Math.hypot(pt.x - a.x, pt.y - a.y);
+   const t = Math.max(0, Math.min(1, ((pt.x - a.x) * vx + (pt.y - a.y) * vy) / lenSq));
+   return Math.hypot(pt.x - (a.x + t * vx), pt.y - (a.y + t * vy));
   }
 
   function drawAiSegment(a, b) {
@@ -325,17 +399,20 @@
    stopGeneration();
    userStrokes = [];
    aiStrokes  = [];
+   timeline   = [];
    currentStroke = [];
    currentAiStroke = [];
    p.background(clrBg);
   }
 
   function undoLastStroke() {
-   // Remove the last user or AI segment group
-   if (aiStrokes.length > 0) {
-    aiStrokes.pop();
-   } else if (userStrokes.length > 0) {
-    userStrokes.pop();
+   // Remove the most recent stroke, whoever drew it
+   stopGeneration();
+   const last = timeline.pop();
+   if (last) {
+    const list = last.owner === 'ai' ? aiStrokes : userStrokes;
+    const i = list.lastIndexOf(last.points);
+    if (i !== -1) list.splice(i, 1);
    }
    redrawAll();
   }
@@ -462,7 +539,7 @@
    ]);
 
    panel.addHint(
-    'Draw with mouse/touch · AI continues your stroke\n' +
+    'Draw with mouse/touch · AI adds to your sketch when you lift the pen\n' +
     'Space: AI on/off · R: clear · Ctrl+Z: undo · F: fullscreen · S: save'
    );
   }
@@ -472,7 +549,7 @@
    const container = document.getElementById('sketch-container');
    LabUtils.createHelp(container, [
     '**AI Drawing — SketchRNN**',
-    'Draw on the canvas. When you release the mouse, the AI continues your stroke in a cat-like style.',
+    'Draw on the canvas. When you lift the pen, the AI reads your whole sketch and adds a few strokes to it, e.g. whiskers on a cat face. Pick the model that matches what you are drawing.',
     'Lavender strokes are AI-generated; white/dark strokes are yours.',
     '',
     '**Keys:** Space – AI on/off · R – clear · Ctrl+Z – undo · F – fullscreen · S – save PNG',
