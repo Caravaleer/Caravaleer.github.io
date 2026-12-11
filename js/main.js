@@ -6,6 +6,7 @@ import { initCursor }   from './modules/cursor.js';
 import { initScroll, initCountUp } from './modules/scroll.js';
 import { initNav, initTheme, initMagnetic } from './modules/nav.js';
 import { initProjects } from './modules/projects.js';
+import { initContactForm } from './modules/contact.js';
 
 function safeInit(name, fn) {
   try {
@@ -22,6 +23,7 @@ document.addEventListener('DOMContentLoaded', () => {
   safeInit('Scroll', initScroll);
   safeInit('CountUp', initCountUp);
   safeInit('Projects', initProjects);
+  safeInit('ContactForm', initContactForm);
   safeInit('Magnetic', initMagnetic);
   safeInit('Ticker', initTicker);
   safeInit('PageTransition', initPageTransition);

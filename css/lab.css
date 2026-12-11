@@ -24,7 +24,9 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 1rem 2rem;
+  /* Right padding clears the fixed 36px .lab-panel-toggle (right: 1rem) so the
+     page title is never drawn underneath it. */
+  padding: 1rem calc(1rem + 36px + 1rem) 1rem 2rem;
   /* Gradient uses CSS variable — dark in dark mode, fades over canvas */
   background: linear-gradient(to bottom, color-mix(in srgb, var(--clr-bg, #0a0a0a) 90%, transparent), transparent);
   pointer-events: none;

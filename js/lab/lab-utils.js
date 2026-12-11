@@ -257,6 +257,49 @@
     };
   }
 
+  // ── UI Isolation & OverUI guards ──────────────────────────────
+  var UI_ISOLATE_EVENTS = [
+    'pointerdown', 'pointerup', 'pointermove',
+    'mousedown', 'mouseup', 'mousemove',
+    'touchstart', 'touchend', 'touchmove',
+    'click', 'dblclick', 'contextmenu', 'wheel'
+  ];
+
+  function isolateUI(el) {
+    if (!el || typeof el.addEventListener !== 'function') return;
+    UI_ISOLATE_EVENTS.forEach(function (type) {
+      el.addEventListener(type, function (e) {
+        e.stopPropagation();
+      }, { passive: type === 'wheel' });
+    });
+  }
+
+  function isOverUI(e) {
+    if (!e) return false;
+    var target = e.target || (e.touches && e.touches[0] && e.touches[0].target) || (e.changedTouches && e.changedTouches[0] && e.changedTouches[0].target);
+    if (target && target.closest) {
+      if (target.closest('.lab-panel, .lab-panel-toggle, .lab-help-btn, .lab-help-popover, .lab-fullscreen, .lab-fullscreen-btn, .lab-topbar, header, nav')) {
+        return true;
+      }
+    }
+    if (document.activeElement && document.activeElement.closest && document.activeElement.closest('.lab-panel, .lab-help-popover')) {
+      return true;
+    }
+    return false;
+  }
+
+  if (typeof document !== 'undefined') {
+    function setupTopbarIsolation() {
+      var topbar = document.querySelector('.lab-topbar');
+      if (topbar) isolateUI(topbar);
+    }
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', setupTopbarIsolation);
+    } else {
+      setupTopbarIsolation();
+    }
+  }
+
   // ── UI Panel builder ──────────────────────────────────────────
   /**
    * Helper: Normalize select options into an array of [value, text] pairs.
@@ -665,6 +708,8 @@
     createFullscreenBtn: createFullscreenBtn,
     bindKeys:           bindKeys,
     syncTheme:          syncTheme,
+    isolateUI:          isolateUI,
+    isOverUI:           isOverUI,
   };
 
   global.LabUtils = LabUtils;

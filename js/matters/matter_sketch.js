@@ -60,6 +60,8 @@
    initEngine();
 
    isPaused = reducedMotion;
+   // Start with a few bodies falling so the demo isn't an empty screen.
+   if (!reducedMotion) seedBodies();
 
    buildPanel();
    buildHelp();
@@ -171,6 +173,17 @@
    });
 
    Composite.add(world, body);
+  }
+
+  function seedBodies(count = 14) {
+   const previous = spawnShape;
+   const shapes = ['box', 'circle', 'triangle'];
+   for (let i = 0; i < count; i++) {
+    spawnShape = shapes[i % shapes.length];
+    const x = p.width * (0.15 + 0.7 * (i / (count - 1)));
+    spawnBody(x, p.random(40, p.height * 0.35));
+   }
+   spawnShape = previous;
   }
 
   function nextAccent() {

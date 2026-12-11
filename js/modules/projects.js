@@ -53,6 +53,7 @@ export function initProjects() {
     const stack    = card.dataset.stack || '';
     const github   = card.dataset.github || '';
     const live     = card.dataset.live || '';
+    const docs     = card.dataset.docs || '';
     const status   = card.dataset.status || '';
 
     modal.querySelector('#modal-title').textContent = title;
@@ -75,6 +76,9 @@ export function initProjects() {
       const iconExternal = `<svg width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>`;
       if (github) {
         linksEl.innerHTML += `<a href="${github}" target="_blank" rel="noopener" class="btn btn-outline">${iconExternal} GitHub</a>`;
+      }
+      if (docs) {
+        linksEl.innerHTML += `<a href="${docs}" target="_blank" rel="noopener" class="btn btn-outline">${iconExternal} Design Doc</a>`;
       }
       if (live) {
         linksEl.innerHTML += `<a href="${live}" target="_blank" rel="noopener" class="btn btn-primary">${iconExternal} Live Demo</a>`;

@@ -42,7 +42,7 @@
 
 /* Lab topbar */
 @media (max-width: 480px) {
-  .lab-topbar { padding: 0.75rem 1rem; }
+  .lab-topbar { padding: 0.75rem calc(1rem + 36px + 0.75rem) 0.75rem 1rem; }
   .lab-title { display: none; }
 }
 

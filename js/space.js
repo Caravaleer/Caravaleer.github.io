@@ -3,7 +3,8 @@
  *
  * Algorithm:
  *  Each star has (x, y, z) coordinates in a virtual 3D space.
- *  Every frame each star is projected to 2D as (cx + x/z, cy + y/z)
+ *  Every frame each star is projected to 2D as (cx + f*x/z, cy + f*y/z),
+ *  where f is a focal length proportional to the screen size
  *  and drawn as a circle whose radius is proportional to (1/z).
  *  z is decremented each frame (star moves toward viewer).
  *  When z falls below 1 the star wraps back to a large z (far away).
@@ -137,9 +138,11 @@
     continue;
    }
 
-   // Project to screen
-   const sx = centreX + s.x / s.z;
-   const sy = centreY + s.y / s.z;
+   // Project to screen. Without the focal length, x/z stays within a few
+   // pixels for most of a star's life and the field collapses into a dot.
+   const focal = Math.max(W, H) * 0.5;
+   const sx = centreX + (s.x / s.z) * focal;
+   const sy = centreY + (s.y / s.z) * focal;
 
    // Skip stars that projected off-canvas
    if (sx < 0 || sx > W || sy < 0 || sy > H) {

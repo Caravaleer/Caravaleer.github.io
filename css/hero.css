@@ -85,6 +85,10 @@
 .hero-headline .line {
   display: block;
   overflow: hidden;
+  /* Room for descenders (g, y) that line-height 0.95 would otherwise clip;
+     the negative margin keeps the visual line spacing unchanged. */
+  padding-bottom: 0.14em;
+  margin-bottom: -0.14em;
 }
 .hero-headline .line span {
   display: block;
